@@ -1,0 +1,43 @@
+name: Build and verify GigaAM Lite locally
+on:
+  push:
+    branches: [main]
+    paths: ['gigaam_lite/**','.github/workflows/gigaam-lite-build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t gigaam-lite-qa gigaam_lite
+      - name: Verify offline Wyoming protocol using fixture
+        run: |
+          set -euxo pipefail
+          docker run -d --name gigaam-lite-qa --network none gigaam-lite-qa
+          trap 'docker logs gigaam-lite-qa; docker rm -f gigaam-lite-qa' EXIT
+          base64 -d qa/synthetic_voice_fixture.b64.gz.txt | gzip -d > /tmp/fixture.wav
+          docker cp /tmp/fixture.wav gigaam-lite-qa:/tmp/fixture.wav
+          docker exec -i gigaam-lite-qa python - <<'PY'
+          import json,socket,time,wave
+          def event(t,d=None,p=b''):
+              b=json.dumps(d or {}).encode();return json.dumps(dict(type=t,data_length=len(b),payload_length=len(p))).encode()+b'\n'+b+p
+          for _ in range(90):
+              try:s=socket.create_connection(("127.0.0.1",10300),2);break
+              except OSError:time.sleep(1)
+          else:raise RuntimeError("not ready")
+          with s,wave.open("/tmp/fixture.wav","rb") as w:
+              s.settimeout(25)
+              fmt=dict(rate=w.getframerate(),width=w.getsampwidth(),channels=w.getnchannels())
+              s.sendall(event("transcribe",dict(language="ru"))+event("audio-start",fmt))
+              while True:
+                  p=w.readframes(1600)
+                  if not p:break
+                  s.sendall(event("audio-chunk",fmt,p))
+              s.sendall(event("audio-stop"))
+              f=s.makefile("rb");h=json.loads(f.readline());d=json.loads(f.read(h["data_length"]));assert h["type"]=="transcript",d
+              print("TRANSCRIPT",d)
+              assert "температур" in d["text"].lower() and "спал" in d["text"].lower(),d
+          PY
