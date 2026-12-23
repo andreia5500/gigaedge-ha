@@ -1,0 +1,15 @@
+language: ru
+intents:
+  On:
+    data:
+      - sentences:
+          - "[пожалуйста] (включи|зажги|включить) {lamp:target} [пожалуйста]"
+  Off:
+    data:
+      - sentences:
+          - "[пожалуйста] (выключи|погаси|выключить) {lamp:target} [пожалуйста]"
+  Temperature:
+    data:
+      - sentences:
+          - "(какая температура|скажи температуру|покажи температуру) [на] {sensor:target}"
+          - "{sensor:target} [покажи] температуру"
