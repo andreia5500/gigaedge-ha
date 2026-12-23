@@ -1,0 +1,37 @@
+name: Build and verify GigaEdge pilot
+on:
+  push:
+    branches: [main]
+    paths: ['gigaedge/**', '.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: gigaedge-amd64
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container (outside Home Assistant)
+        run: docker build --tag gigaedge-pilot:ci gigaedge
+      - name: Test virtual house and model without Internet
+        run: |
+          set -euxo pipefail
+          docker run -d --name gigaedge-pilot --network none gigaedge-pilot:ci
+          trap 'docker logs gigaedge-pilot; docker rm -f gigaedge-pilot' EXIT
+          docker cp gigaedge/smoke_test.py gigaedge-pilot:/tmp/smoke_test.py
+          docker exec gigaedge-pilot python3 /tmp/smoke_test.py
+      - name: Publish only if the offline model test passed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euxo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}-amd64:0.1.0"
+          docker tag gigaedge-pilot:ci "$IMAGE"
+          docker push "$IMAGE"
+          docker logout ghcr.io
