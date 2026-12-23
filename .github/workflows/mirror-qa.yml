@@ -1,0 +1,72 @@
+name: Private mirror synthetic build and test
+on:
+  push:
+    branches: [main]
+    paths: ['gigaedge_mirror/**','qa/mirror_test.py','.github/workflows/mirror-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build local mirror addon (no publish)
+        run: docker build -t mirror-qa ./gigaedge_mirror
+      - name: Synthetic exact-inventory and immutable snapshot tests
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/mirror-synthetic
+          docker run --rm --network none --entrypoint python3 -v "$PWD/qa/mirror_test.py:/tests/mirror_test.py:ro" -v /tmp/mirror-synthetic:/fixtures mirror-qa /tests/mirror_test.py /fixtures | tee unit-report.txt
+          sha256sum /tmp/mirror-synthetic/inventory.ndjson > source-before.sha
+      - name: Offline runtime smoke test
+        run: |
+          set -euxo pipefail
+          docker run -d --name mirror-qa --network none -v /tmp/mirror-synthetic:/share/gigaedge_mirror:ro mirror-qa
+          trap 'docker logs mirror-qa > mirror-runtime.log 2>&1 || true; docker rm -f mirror-qa' EXIT
+          test "$(docker inspect --format='{{.HostConfig.NetworkMode}}' mirror-qa)" = none
+          docker exec -i mirror-qa python3 - <<'PY' | tee runtime-report.txt
+          import json, queue, threading, time, urllib.request
+          base="http://127.0.0.1:8099/"
+          def req(path,data=None):
+              r=urllib.request.Request(base+path,data=None if data is None else json.dumps(data).encode(),headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(r,timeout=10) as f:return json.load(f)
+          for i in range(240):
+              try:
+                  s=req("api/scene")
+                  if s["assistant"]["ready"]:break
+              except Exception:pass
+              time.sleep(.5)
+          else:raise RuntimeError("mirror not ready")
+          assert s["id"]=="mirror_001"
+          mirrors=[h for h in s["houses"] if h["id"].startswith("mirror_")]
+          assert len(mirrors)==4 and sum(h["devices"] for h in mirrors)==66 and all(h["devices"]<=24 for h in mirrors)
+          with urllib.request.urlopen(base,timeout=10) as r:assert r.status==200
+          # Actual assistant request, only synthetic contents, no HA.
+          events=queue.Queue()
+          def listen():
+              with urllib.request.urlopen(base+"api/events",timeout=60) as r:
+                  for line in r:
+                      if line.startswith(b"data: "):events.put(json.loads(line[6:]))
+          threading.Thread(target=listen,daemon=True).start();events.get(timeout=15)
+          req("api/chat",{"text":"Какие устройства есть в этом виртуальном доме?"})
+          deadline=time.monotonic()+35
+          while time.monotonic()<deadline:
+              e=events.get(timeout=max(.01,deadline-time.monotonic()))
+              if e.get("type")=="answer":
+                  assert e.get("text");print("Mirror runtime answer received");break
+          else:raise RuntimeError("no synthetic mirror response")
+          print("Mirror runtime smoke pass: 66 synthetic entities in four scenes; HTTP UI live; network none")
+          PY
+          sha256sum -c source-before.sha
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mirror-synthetic-report
+          path: |
+            unit-report.txt
+            runtime-report.txt
+            mirror-runtime.log
+            source-before.sha
+          if-no-files-found: warn
