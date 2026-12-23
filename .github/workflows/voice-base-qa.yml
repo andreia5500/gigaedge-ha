@@ -1,0 +1,50 @@
+name: Replay 100 voice commands on Whisper base
+on:
+  push:
+    branches: [main]
+    paths: ['qa/voice_base_replay.py','.github/workflows/voice-base-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  voice:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: voice-${{ matrix.shard }}
+          run-id: 51359955693
+          github-token: ${{ github.token }}
+          path: /tmp/voiceqa-baseline
+      - name: Fetch base model for offline comparison
+        run: |
+          set -euxo pipefail
+          cat >/tmp/Dockerfile.voicebase <<'EOF'
+          FROM ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+          RUN apt-get update && apt-get install -y --no-install-recommends python3-venv && python3 -m venv /opt/voice-venv && /opt/voice-venv/bin/pip install --no-cache-dir 'faster-whisper==1.2.1' piper-tts && rm -rf /var/lib/apt/lists/*
+          RUN mkdir -p /opt/voice && /opt/voice-venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-base',local_dir='/opt/voice/whisper-base')"
+          EOF
+          docker build -f /tmp/Dockerfile.voicebase -t voice-base-qa .
+      - name: Replay isolated identical WAV files
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euxo pipefail
+          docker run -d --name voice-base-qa --network none voice-base-qa
+          trap 'docker rm -f voice-base-qa' EXIT
+          docker cp /tmp/voiceqa-baseline/voiceqa voice-base-qa:/tmp/voicebaseline
+          docker cp qa/voice_base_replay.py voice-base-qa:/tmp/voice_base_replay.py
+          docker exec -e SHARD -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 voice-base-qa /opt/voice-venv/bin/python /tmp/voice_base_replay.py | tee report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-base-${{ matrix.shard }}
+          path: report.txt
+          if-no-files-found: warn
