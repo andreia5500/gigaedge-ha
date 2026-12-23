@@ -1,10 +1,10 @@
 language: ru
 intents:
-  On:
+  LightOn:
     data:
       - sentences:
           - "[пожалуйста] (включи|зажги|включить) {lamp:target} [пожалуйста]"
-  Off:
+  LightOff:
     data:
       - sentences:
           - "[пожалуйста] (выключи|погаси|выключить) {lamp:target} [пожалуйста]"
