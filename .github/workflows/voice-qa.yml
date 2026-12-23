@@ -1,0 +1,46 @@
+name: 100 Russian synthetic voice commands
+on:
+  push:
+    branches: [main]
+    paths: ['qa/voice_benchmark.py','.github/workflows/voice-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  voice:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch models for offline test
+        run: |
+          set -euxo pipefail
+          cat >/tmp/Dockerfile.voice <<'EOF'
+          FROM ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+          RUN apt-get update && apt-get install -y --no-install-recommends python3-venv curl && python3 -m venv /opt/voice-venv && /opt/voice-venv/bin/pip install --no-cache-dir 'faster-whisper==1.2.1' piper-tts && rm -rf /var/lib/apt/lists/*
+          RUN mkdir -p /opt/voice && /opt/voice-venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-tiny',local_dir='/opt/voice/whisper-tiny')"
+          RUN for name in irina dmitri; do base="https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/$name/medium/ru_RU-$name-medium.onnx"; curl -fL --retry 3 "$base" -o "/opt/voice/$name.onnx"; curl -fL --retry 3 "$base.json" -o "/opt/voice/$name.onnx.json"; done
+          EOF
+          docker build -f /tmp/Dockerfile.voice -t voice-qa .
+      - name: Execute isolated voice tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euxo pipefail
+          docker run -d --name voice-qa --network none voice-qa
+          trap 'docker rm -f voice-qa' EXIT
+          docker cp qa/voice_benchmark.py voice-qa:/tmp/voice_benchmark.py
+          docker exec -e SHARD -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 voice-qa /opt/voice-venv/bin/python /tmp/voice_benchmark.py | tee report.txt
+          docker cp voice-qa:/tmp/voiceqa ./voiceqa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-${{ matrix.shard }}
+          path: |
+            report.txt
+            voiceqa/command-*.wav
+          if-no-files-found: warn
