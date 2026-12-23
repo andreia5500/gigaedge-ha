@@ -1,0 +1,41 @@
+name: HassIL first and GigaEdge fallback comparison
+on:
+  push:
+    branches: [main]
+    paths: ['qa/hybrid/**', '.github/workflows/hybrid-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare exact model with HassIL dependencies
+        run: |
+          set -euxo pipefail
+          cat > /tmp/Dockerfile.hybrid <<'EOF'
+          FROM ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+          RUN python3 -m pip install --target /opt/hybrid-deps hassil PyYAML
+          EOF
+          docker build -f /tmp/Dockerfile.hybrid -t hybrid-qa .
+      - name: Benchmark offline
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euxo pipefail
+          docker run -d --name hybrid-qa --network none hybrid-qa
+          trap 'docker rm -f hybrid-qa' EXIT
+          docker cp qa/hybrid hybrid-qa:/tmp/hybrid
+          docker exec -e SHARD -e PYTHONPATH=/opt/hybrid-deps hybrid-qa python3 /tmp/hybrid/benchmark.py | tee report-${SHARD}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hybrid-${{ matrix.shard }}
+          path: report-*.txt
+          if-no-files-found: warn
