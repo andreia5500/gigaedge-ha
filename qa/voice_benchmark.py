@@ -97,7 +97,7 @@ for i,(group,q,expected,num,pre) in enumerate(cases):
     y=np.clip(y,-32768,32767).astype("<i2")
     with wave.open(wav,"wb") as w:w.setparams((1,2,16000,0,"NONE","not compressed"));w.writeframes(y.tobytes())
     assert len(y)<=15*16000
-    t=time.monotonic();parts,_=stt.transcribe(wav,language="ru",beam_size=5,condition_on_previous_text=False)
+    t=time.monotonic();parts,_=stt.transcribe(y.astype(np.float32)/32768.0,language="ru",beam_size=5,condition_on_previous_text=False)
     text=" ".join(p.text.strip() for p in parts).strip();stt_time=time.monotonic()-t
     req("api/reset",{})
     for k,v in pre.items():edit(k,v)
