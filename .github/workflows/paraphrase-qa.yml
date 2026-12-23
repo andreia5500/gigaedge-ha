@@ -1,0 +1,23 @@
+name: Offline paraphrase QA
+on:
+  push:
+    branches: [main]
+    paths: ['qa/paraphrase_test.py', '.github/workflows/paraphrase-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paraphrases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull exact published and tested image
+        run: docker pull ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+      - name: Run 80 informational prompts with Internet disconnected
+        run: |
+          set -euxo pipefail
+          docker run -d --name gigaedge-qa --network none ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+          trap 'docker logs gigaedge-qa; docker rm -f gigaedge-qa' EXIT
+          docker cp qa/paraphrase_test.py gigaedge-qa:/tmp/paraphrase_test.py
+          docker exec gigaedge-qa python3 /tmp/paraphrase_test.py
