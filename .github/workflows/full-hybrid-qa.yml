@@ -1,0 +1,108 @@
+name: Full hybrid regression and dialogue
+on:
+  push:
+    branches: [main]
+    paths: ['qa/hybrid/run_regression.py','qa/hybrid/dialogues.py','.github/workflows/full-hybrid-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include:
+          - suite: stress
+            shard: 0
+            shards: 10
+          - suite: stress
+            shard: 1
+            shards: 10
+          - suite: stress
+            shard: 2
+            shards: 10
+          - suite: stress
+            shard: 3
+            shards: 10
+          - suite: stress
+            shard: 4
+            shards: 10
+          - suite: stress
+            shard: 5
+            shards: 10
+          - suite: stress
+            shard: 6
+            shards: 10
+          - suite: stress
+            shard: 7
+            shards: 10
+          - suite: stress
+            shard: 8
+            shards: 10
+          - suite: stress
+            shard: 9
+            shards: 10
+          - suite: advanced
+            shard: 0
+            shards: 6
+          - suite: advanced
+            shard: 1
+            shards: 6
+          - suite: advanced
+            shard: 2
+            shards: 6
+          - suite: advanced
+            shard: 3
+            shards: 6
+          - suite: advanced
+            shard: 4
+            shards: 6
+          - suite: advanced
+            shard: 5
+            shards: 6
+          - suite: dialogue
+            shard: 0
+            shards: 4
+          - suite: dialogue
+            shard: 1
+            shards: 4
+          - suite: dialogue
+            shard: 2
+            shards: 4
+          - suite: dialogue
+            shard: 3
+            shards: 4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare offline model with HassIL
+        run: |
+          set -euxo pipefail
+          cat >/tmp/Dockerfile.hybrid <<'EOF'
+          FROM ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+          RUN apt-get update && apt-get install -y --no-install-recommends python3-venv && python3 -m venv /opt/hybrid-venv && /opt/hybrid-venv/bin/pip install --no-cache-dir hassil PyYAML && rm -rf /var/lib/apt/lists/*
+          EOF
+          docker build -f /tmp/Dockerfile.hybrid -t full-hybrid-qa .
+      - name: Run isolated regression
+        env:
+          SUITE: ${{ matrix.suite }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          set -euxo pipefail
+          docker run -d --name full-hybrid-qa --network none full-hybrid-qa
+          trap 'docker rm -f full-hybrid-qa' EXIT
+          docker cp qa full-hybrid-qa:/tmp/qa
+          if [[ "$SUITE" == dialogue ]]; then
+            docker exec -e SHARD -e SHARDS full-hybrid-qa /opt/hybrid-venv/bin/python /tmp/qa/hybrid/dialogues.py | tee report.txt
+          else
+            docker exec -e SHARD -e SHARDS full-hybrid-qa /opt/hybrid-venv/bin/python /tmp/qa/hybrid/run_regression.py "$SUITE" | tee report.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-hybrid-${{ matrix.suite }}-${{ matrix.shard }}
+          path: report.txt
+          if-no-files-found: warn
