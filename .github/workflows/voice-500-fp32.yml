@@ -1,0 +1,46 @@
+name: Paired 500 WAV GigaAM FP32 vs INT8
+on:
+  push:
+    branches: [main]
+    paths: ['qa/voice_500_fp32_compare.py','.github/workflows/voice-500-fp32.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: voice500-${{ matrix.shard }}
+          run-id: 51363807221
+          github-token: ${{ github.token }}
+          path: /tmp/voice500
+      - name: Fetch exact full and quantized model
+        run: |
+          set -euxo pipefail
+          cat >/tmp/Dockerfile.compare <<'EOF'
+          FROM python:3.12-slim-bookworm
+          RUN pip install --no-cache-dir 'onnx-asr[cpu,hub]==0.13.0' num2words
+          RUN python -c "from huggingface_hub import snapshot_download; snapshot_download('istupakov/gigaam-v3-onnx',local_dir='/opt/gigaam',allow_patterns=['v3_e2e_ctc.onnx','v3_e2e_ctc.int8.onnx','v3_e2e_ctc.yaml','v3_e2e_ctc_vocab.txt','config.json'])"
+          EOF
+          docker build -f /tmp/Dockerfile.compare -t gigaam-pair .
+      - name: Evaluate both models offline on identical recordings
+        run: |
+          set -euxo pipefail
+          for mode in int8 fp32; do
+            docker run --rm --network none -e HF_HUB_OFFLINE=1 -e OMP_NUM_THREADS=2 -v /tmp/voice500:/input:ro -v "$PWD/qa/voice_500_fp32_compare.py:/test.py:ro" gigaam-pair python /test.py "$mode" | tee -a report.txt
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fp32-compare-${{ matrix.shard }}
+          path: report.txt
+          if-no-files-found: warn
