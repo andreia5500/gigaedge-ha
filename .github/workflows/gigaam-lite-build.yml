@@ -6,19 +6,26 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: voice-0
+          run-id: 51359955693
+          github-token: ${{ github.token }}
+          path: /tmp/fixture-source
       - run: docker build -t gigaam-lite-qa gigaam_lite
       - name: Verify offline Wyoming protocol using fixture
         run: |
           set -euxo pipefail
           docker run -d --name gigaam-lite-qa --network none gigaam-lite-qa
           trap 'docker logs gigaam-lite-qa; docker rm -f gigaam-lite-qa' EXIT
-          base64 -d qa/synthetic_voice_fixture.b64.gz.txt | gzip -d > /tmp/fixture.wav
+          cp /tmp/fixture-source/voiceqa/command-012.wav /tmp/fixture.wav
           docker cp /tmp/fixture.wav gigaam-lite-qa:/tmp/fixture.wav
           docker exec -i gigaam-lite-qa python - <<'PY'
           import json,socket,time,wave
@@ -39,5 +46,5 @@ jobs:
               s.sendall(event("audio-stop"))
               f=s.makefile("rb");h=json.loads(f.readline());d=json.loads(f.read(h["data_length"]));assert h["type"]=="transcript",d
               print("TRANSCRIPT",d)
-              assert "температур" in d["text"].lower() and "спал" in d["text"].lower(),d
+              assert "датчик" in d["text"].lower() and "влажност" in d["text"].lower(),d
           PY
