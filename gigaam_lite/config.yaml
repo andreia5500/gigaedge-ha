@@ -1,0 +1,17 @@
+name: GigaAM Lite — Local Russian STT
+version: '0.1.0-gigaam-lite'
+slug: gigaam_lite
+description: Offline Russian speech recognition with GigaAM v3 INT8; internal Wyoming only.
+url: https://github.com/andreia5500/gigaedge-ha
+arch:
+  - amd64
+image: ghcr.io/andreia5500/gigaedge-ha-{arch}
+startup: application
+boot: manual
+init: true
+ports:
+  10300/tcp: null
+ports_description:
+  10300/tcp: Wyoming STT (internal only by default)
+options: {}
+schema: {}
