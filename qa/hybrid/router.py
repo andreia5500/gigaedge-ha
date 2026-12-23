@@ -31,8 +31,8 @@ class Router:
             key=(target,"temperature")
             if key not in before:return self.fallback(text),"edge"
             return f"Температура: {before[key]} °C","hassil"
-        if intent in ("On","Off"):
-            key=(target,"on_off"); value=intent=="On"
+        if intent in ("LightOn","LightOff"):
+            key=(target,"on_off"); value=intent=="LightOn"
             if key not in before:return self.fallback(text),"edge"
             self.edit(key,value)
             assert self.snapshot()[key]==value
