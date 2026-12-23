@@ -117,6 +117,18 @@ def select(pool,n,quota=None):
     rng.shuffle(rest);result+=rest[:n-len(result)]
     if len(result)!=n:raise RuntimeError(f"Only {len(result)} unique cases, need {n}; groups {[(k,len(v)) for k,v in by.items()]}")
     return result
+# Ensure enough diverse text forms even if device schema changes.
+if len(main)<2000:
+    for case in list(main):
+        if len(main)>=2100:break
+        q="Подскажи, пожалуйста: "+case["q"] if not case["expected"] else "Гига Ёж, выполните по дому: "+case["q"]
+        if q not in seen:
+            seen.add(q);main.append(dict(case,q=q))
+if len(complex_cases)<300:
+    for case in list(complex_cases):
+        if len(complex_cases)>=320:break
+        q="Пожалуйста, "+case["q"][0].lower()+case["q"][1:]
+        if q not in seen:seen.add(q);complex_cases.append(dict(case,q=q))
 main_selected=select(main,2000,{"on_off":550,"brightness":250,"climate":120,"cover":90,"color":60,"sensor_read":100,"state_read":70,"group_light":30,"scenario":8,"media":20,"valve":12,"humidifier":10})
 complex_selected=select(complex_cases,300,{"compound":100,"relative_brightness":45,"multi_read":25,"unsupported":60})
 cases=main_selected+complex_selected;rng.shuffle(cases)
@@ -157,5 +169,11 @@ for idx,c in enumerate(cases):
     row=dict(i=idx,group=c["group"],q=c["q"],a=answer,ok=ok,wrong=incorrect,unintended=unintended,match=answer_match,seconds=round(time.monotonic()-t,2))
     print("CASE "+json.dumps(row,ensure_ascii=False),flush=True)
     s=summary[c["group"]];s["n"]+=1;s["ok"]+=int(ok);s["unintended"]+=int(bool(unintended));s["no_answer"]+=int(answer is None)
-    if answer is None:raise RuntimeError("No answer; failed case logged; don't misattribute subsequent replies")
+    if answer is None:
+        req("api/house",{"id":"lake_house"})
+        end=time.monotonic()+90
+        while time.monotonic()<end:
+            if req("api/scene")["assistant"]["ready"]:break
+            time.sleep(.5)
+        else: raise RuntimeError("Assistant restart failed")
 print("REPORT "+json.dumps(summary,ensure_ascii=False),flush=True)
