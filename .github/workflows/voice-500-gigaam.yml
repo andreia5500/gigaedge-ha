@@ -1,0 +1,50 @@
+name: 500 Russian voice tests GigaAM INT8
+on:
+  push:
+    branches: [main]
+    paths: ['qa/voice_500_gigaam.py','.github/workflows/voice-500-gigaam.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  voice:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch five Russian voices and exact GigaAM model for offline comparison
+        run: |
+          set -euxo pipefail
+          cat >/tmp/Dockerfile.voice500 <<'EOF'
+          FROM ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+          RUN apt-get update && apt-get install -y --no-install-recommends python3-venv curl && python3 -m venv /opt/voice-venv && /opt/voice-venv/bin/pip install --no-cache-dir 'onnx-asr[cpu,hub]==0.13.0' piper-tts 'num2words==0.5.14' && rm -rf /var/lib/apt/lists/*
+          RUN mkdir -p /opt/voice && /opt/voice-venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('istupakov/gigaam-v3-onnx',local_dir='/opt/voice/gigaam',allow_patterns=['v3_e2e_ctc.int8.onnx','v3_e2e_ctc.yaml','v3_e2e_ctc_vocab.txt','config.json'])"
+          RUN for name in irina natasha dmitri denis ruslan; do base="https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/$name/medium/ru_RU-$name-medium.onnx"; curl -fL --retry 3 "$base" -o "/opt/voice/$name.onnx"; curl -fL --retry 3 "$base.json" -o "/opt/voice/$name.onnx.json"; done
+          EOF
+          docker build -f /tmp/Dockerfile.voice500 -t voice500-qa .
+      - name: Execute isolated 500-case audio suite
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euxo pipefail
+          docker run -d --name voice500-qa --network none voice500-qa
+          trap 'docker cp voice500-qa:/tmp/voice500 ./voice500 || true; docker logs voice500-qa > pilot.log 2>&1 || true; docker rm -f voice500-qa' EXIT
+          test "$(docker inspect --format='{{.HostConfig.NetworkMode}}' voice500-qa)" = none
+          docker cp qa/voice_500_gigaam.py voice500-qa:/tmp/voice_500_gigaam.py
+          docker exec voice500-qa sh -c 'sha256sum /opt/voice/*.onnx /opt/voice/gigaam/*onnx; /opt/voice-venv/bin/pip freeze' > models.txt
+          docker exec -e SHARD -e SHARDS=10 -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 voice500-qa /opt/voice-venv/bin/python /tmp/voice_500_gigaam.py | tee report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice500-${{ matrix.shard }}
+          path: |
+            report.txt
+            models.txt
+            pilot.log
+            voice500/report.jsonl
+            voice500/command-*.wav
+          if-no-files-found: warn
