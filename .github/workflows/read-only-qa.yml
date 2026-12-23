@@ -1,0 +1,23 @@
+name: Offline informational QA
+on:
+  push:
+    branches: [main]
+    paths: ['gigaedge/read_only_test.py', '.github/workflows/read-only-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  informational:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull exact already-tested image
+        run: docker pull ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+      - name: Ask information questions without any internet or real devices
+        run: |
+          set -euxo pipefail
+          docker run -d --name gigaedge-qa --network none ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+          trap 'docker logs gigaedge-qa; docker rm -f gigaedge-qa' EXIT
+          docker cp gigaedge/read_only_test.py gigaedge-qa:/tmp/read_only_test.py
+          docker exec gigaedge-qa python3 /tmp/read_only_test.py
