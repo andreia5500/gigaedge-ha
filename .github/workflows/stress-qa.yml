@@ -1,0 +1,37 @@
+name: Offline 2300 prompt stress test
+on:
+  push:
+    branches: [main]
+    paths: ['qa/stress_test.py', '.github/workflows/stress-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stress:
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull exact verified GigaEdge pilot
+        run: docker pull ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+      - name: Run independent virtual-house shard offline
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euxo pipefail
+          docker run -d --name gigaedge-stress --network none ghcr.io/andreia5500/gigaedge-ha-amd64@sha256:609afb20deaaf3e357d9e7f38e7e970ff0dbaf5d40b6b90f8f7c183be0d92807
+          trap 'docker rm -f gigaedge-stress' EXIT
+          docker cp qa/stress_test.py gigaedge-stress:/tmp/stress_test.py
+          docker exec -e SHARD -e SHARDS=10 gigaedge-stress python3 /tmp/stress_test.py | tee report-${SHARD}.txt
+      - name: Preserve complete case results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-shard-${{ matrix.shard }}
+          path: report-*.txt
+          if-no-files-found: warn
